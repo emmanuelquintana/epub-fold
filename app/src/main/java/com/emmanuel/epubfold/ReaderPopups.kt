@@ -78,14 +78,9 @@ object ImageViewer {
         val view = SpreadView(activity).apply { bgColor = 0xFF000000.toInt() }
         val frame = FrameLayout(activity)
         frame.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        frame.addView(TextView(activity).apply {
-            text = "✕"
-            setTextColor(0xFFFFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            gravity = Gravity.CENTER
-            background = roundRect(0x55000000, activity.dp(22f))
-            setOnClickListener { dialog.dismiss() }
-        }, FrameLayout.LayoutParams(activity.dpi(44), activity.dpi(44), Gravity.TOP or Gravity.END).apply {
+        frame.addView(activity.iconButton(R.drawable.ic_close, "Cerrar", 0xFFFFFFFF.toInt(), background = 0x55000000) {
+            dialog.dismiss()
+        }, FrameLayout.LayoutParams(activity.dpi(48), activity.dpi(48), Gravity.TOP or Gravity.END).apply {
             setMargins(0, activity.dpi(36), activity.dpi(16), 0)
         })
         view.onCenterTap = { dialog.dismiss() }

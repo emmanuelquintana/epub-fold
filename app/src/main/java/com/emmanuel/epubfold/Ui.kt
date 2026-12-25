@@ -25,8 +25,8 @@ fun roundRect(color: Int, radius: Float, strokeColor: Int = 0, strokeWidth: Int 
     }
 
 /**
- * Control segmentado al estilo iOS: cápsula gris con el segmento seleccionado
- * resaltado en una "píldora" clara.
+ * Control segmentado al estilo iOS: cápsula gris con una "píldora" clara que se desliza
+ * hasta el segmento elegido (ease-in-out, 260 ms; instantáneo si las animaciones están quitadas).
  */
 class SegmentedControl(context: Context) : LinearLayout(context) {
 
@@ -35,11 +35,24 @@ class SegmentedControl(context: Context) : LinearLayout(context) {
     var selected = 0
         private set
 
+    private val pill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = context.color(R.color.seg_selected)
+        setShadowLayer(context.dp(1.5f), 0f, context.dp(0.6f), 0x22000000)
+    }
+    private val radius = context.dp(7f)
+    private val pillRect = android.graphics.RectF()
+    private var fromL = 0f
+    private var fromR = 0f
+    private var anim: android.animation.ValueAnimator? = null
+    private var progress = 1f
+
     init {
         orientation = HORIZONTAL
         val pad = context.dpi(2)
         setPadding(pad, pad, pad, pad)
         background = roundRect(context.color(R.color.seg_bg), context.dp(9f))
+        setWillNotDraw(false)
+        minimumHeight = context.dpi(36)
     }
 
     fun setOptions(options: List<String>, selectedIndex: Int) {
@@ -52,7 +65,7 @@ class SegmentedControl(context: Context) : LinearLayout(context) {
                 maxLines = 1
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(context.color(R.color.label))
-                val v = context.dpi(6)
+                val v = context.dpi(8)
                 // Con muchas opciones o poco ancho, menos relleno y letra que se encoge
                 val h = if (options.size >= 4) context.dpi(4) else context.dpi(10)
                 setPadding(h, v, h, v)
@@ -61,24 +74,54 @@ class SegmentedControl(context: Context) : LinearLayout(context) {
                 )
                 setOnClickListener { select(i, notify = true) }
             }
-            addView(tv, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(tv, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
             segments += tv
         }
-        select(selectedIndex, notify = false)
+        select(selectedIndex, notify = false, animate = false)
     }
 
-    fun select(index: Int, notify: Boolean) {
+    fun select(index: Int, notify: Boolean) = select(index, notify, animate = true)
+
+    private fun select(index: Int, notify: Boolean, animate: Boolean) {
+        val changed = index != selected
+        // La píldora sale de donde está ahora (aunque esté a medio camino) y no desde el inicio
+        fromL = pillRect.left
+        fromR = pillRect.right
         selected = index
         segments.forEachIndexed { i, tv ->
             val on = i == index
-            tv.background = if (on) roundRect(context.color(R.color.seg_selected), context.dp(7f)) else null
-            tv.elevation = if (on) context.dp(1f) else 0f
             tv.typeface = Typeface.create(if (on) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+            tv.isSelected = on
+            tv.contentDescription = tv.text.toString() + if (on) ", seleccionado" else ""
         }
+        anim?.cancel()
+        if (animate && changed && Motion.enabled() && !pillRect.isEmpty) {
+            progress = 0f
+            anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 260
+                interpolator = Motion.easeInOut
+                addUpdateListener { progress = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        } else {
+            progress = 1f
+        }
+        invalidate()
         if (notify) {
             performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
             onSelected?.invoke(index)
         }
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val target = segments.getOrNull(selected) ?: return
+        if (target.width == 0) return
+        val l = target.left.toFloat()
+        val r = target.right.toFloat()
+        val p = if (fromR > fromL) progress else 1f
+        pillRect.set(fromL + (l - fromL) * p, target.top.toFloat(), fromR + (r - fromR) * p, target.bottom.toFloat())
+        canvas.drawRoundRect(pillRect, radius, radius, pill)
     }
 }
 
@@ -106,4 +149,54 @@ fun hairline(context: Context, insetStart: Int = 0): View = View(context).apply 
     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
         marginStart = insetStart
     }
+}
+
+/**
+ * Tarjeta de portada con proporción 2:3 resuelta al medir. Antes se corregía la altura
+ * después de dibujar (post + requestLayout) y cada portada daba un salto al desplazarse.
+ */
+class CoverCard @JvmOverloads constructor(
+    context: Context,
+    attrs: android.util.AttributeSet? = null,
+) : androidx.cardview.widget.CardView(context, attrs) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = android.view.View.MeasureSpec.getSize(widthMeasureSpec)
+        super.onMeasure(
+            widthMeasureSpec,
+            android.view.View.MeasureSpec.makeMeasureSpec(w * 3 / 2, android.view.View.MeasureSpec.EXACTLY),
+        )
+    }
+}
+
+/**
+ * Botón de icono con área táctil de 48 dp (Material), ondulación, respuesta al tocar
+ * y etiqueta para TalkBack. Sustituye a los glifos y emojis que hacían de iconos.
+ */
+fun Context.iconButton(
+    icon: Int,
+    description: String,
+    tint: Int,
+    background: Int = 0,
+    sizeDp: Int = 48,
+    onClick: () -> Unit,
+): android.widget.ImageView = android.widget.ImageView(this).apply {
+    setImageResource(icon)
+    imageTintList = android.content.res.ColorStateList.valueOf(tint)
+    contentDescription = description
+    scaleType = android.widget.ImageView.ScaleType.CENTER
+    val pad = dpi(((sizeDp - 24) / 2).coerceAtLeast(0))
+    setPadding(pad, pad, pad, pad)
+    if (background != 0) this.background = roundRect(background, dp(sizeDp / 2f))
+    else {
+        val tv = TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)
+        setBackgroundResource(tv.resourceId)
+    }
+    minimumWidth = dpi(48)
+    minimumHeight = dpi(48)
+    setOnClickListener {
+        it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        onClick()
+    }
+    Motion.pressable(this, 0.92f)
 }

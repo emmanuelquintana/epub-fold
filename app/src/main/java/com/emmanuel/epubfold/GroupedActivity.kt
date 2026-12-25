@@ -49,19 +49,18 @@ abstract class GroupedActivity : AppCompatActivity() {
         val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !night
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = !night
         rebuild()
+        // Entrada escalonada solo al llegar a la pantalla, nunca en cada redibujado
+        if (savedInstanceState == null) Motion.stagger(col, from = 2)
     }
 
     /** Vuelve a dibujar la pantalla entera. */
     fun rebuild() {
         col.removeAllViews()
-        col.addView(TextView(this).apply {
-            text = "‹ Atrás"
-            setTextColor(color(R.color.accent))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            setPadding(0, dpi(10), 0, dpi(10))
-            setOnClickListener { finish() }
-        })
+        // Flecha de Android con área táctil de 48 dp (antes un «‹ Atrás» de texto, a lo iPhone)
+        col.addView(iconButton(R.drawable.ic_back, "Atrás", color(R.color.accent)) { finish() },
+            LinearLayout.LayoutParams(dpi(48), dpi(48)).apply { marginStart = -dpi(12) })
         col.addView(TextView(this).apply {
             text = screenTitle
             setTextAppearance(R.style.Text_LargeTitle)
@@ -126,7 +125,9 @@ abstract class GroupedActivity : AppCompatActivity() {
         setTextColor(if (filled) 0xFFFFFFFF.toInt() else color(R.color.accent))
         background = roundRect(if (filled) color(R.color.accent) else color(R.color.fill), dp(12f))
         setPadding(dpi(12), dpi(12), dpi(12), dpi(12))
+        minimumHeight = dpi(48)
         setOnClickListener { onClick() }
+        Motion.pressable(this)
     }
 
     fun row(

@@ -103,10 +103,10 @@
 
         <ImageButton
             android:id="@+id/btnBack"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:contentDescription="@string/back"
-            android:padding="7dp"
+            android:padding="10dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_back" />
 
@@ -138,31 +138,31 @@
 
         <ImageButton
             android:id="@+id/btnPanel"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:layout_marginEnd="8dp"
             android:contentDescription="Panel lateral"
-            android:padding="8dp"
+            android:padding="10dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_panel"
             android:visibility="gone" />
 
         <ImageButton
             android:id="@+id/btnBookmark"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:layout_marginEnd="8dp"
             android:contentDescription="Marcador"
-            android:padding="8dp"
+            android:padding="10dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_bookmark_border" />
 
         <ImageButton
             android:id="@+id/btnNight"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:contentDescription="@string/theme"
-            android:padding="8dp"
+            android:padding="10dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_moon" />
     </LinearLayout>
@@ -300,11 +300,11 @@
 
         <ImageButton
             android:id="@+id/playerToggle"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Reproducir o pausar"
-            android:padding="8dp"
+            android:padding="10dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_pause" />
 
@@ -334,21 +334,21 @@
 
         <ImageButton
             android:id="@+id/playerMore"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Más opciones de voz"
-            android:padding="9dp"
+            android:padding="10dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_more" />
 
         <ImageButton
             android:id="@+id/playerClose"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Detener"
-            android:padding="9dp"
+            android:padding="10dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_close" />
     </LinearLayout>

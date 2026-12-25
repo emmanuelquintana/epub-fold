@@ -10,11 +10,27 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="bottomSheetDialogTheme">@style/ThemeOverlay.EpubFold.Sheet</item>
+        <item name="android:windowAnimationStyle">@style/Anim.EpubFold.Screen</item>
     </style>
 
     <style name="Theme.EpubFold.Reader">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:windowFullscreen">true</item>
+        <item name="android:windowAnimationStyle">@style/Anim.EpubFold.Book</item>
+    </style>
+
+    <!-- Pantallas: eje compartido horizontal. Libros: se abren creciendo desde la biblioteca. -->
+    <style name="Anim.EpubFold.Screen" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/screen_open_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/screen_open_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/screen_close_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/screen_close_exit</item>
+    </style>
+    <style name="Anim.EpubFold.Book" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/book_open_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/book_open_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/book_close_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/book_close_exit</item>
     </style>
 
     <style name="ThemeOverlay.EpubFold.Sheet" parent="ThemeOverlay.Material3.BottomSheetDialog">

@@ -134,7 +134,7 @@ class RemoteControlPanel(
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         gravity = Gravity.CENTER
     }
-    private lateinit var play: TextView
+    private lateinit var play: android.widget.ImageView
     private var accent = 0xFFFF9F0A.toInt()
 
     init {
@@ -157,23 +157,20 @@ class RemoteControlPanel(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        fun big(label: String, sizeSp: Float, onClick: () -> Unit) = TextView(ctx).apply {
-            text = label
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-            background = roundRect(0x22FFFFFF, ctx.dp(40f))
-            setOnClickListener {
-                it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                onClick()
+        // Iconos vectoriales en lugar de glifos («‹», «❚❚», «▶»): nítidos y con etiqueta para TalkBack
+        fun round(icon: Int, desc: String, sizeDp: Int, onClick: () -> Unit) =
+            ctx.iconButton(icon, desc, Color.WHITE, background = 0x22FFFFFF, sizeDp = sizeDp, onClick = onClick).apply {
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                val p = ctx.dpi(sizeDp / 4)
+                setPadding(p, p, p, p)
             }
-        }
-        row.addView(big("‹", 34f, onPrev), LinearLayout.LayoutParams(ctx.dpi(76), ctx.dpi(76)))
-        play = big("❚❚", 28f, onToggle)
+        row.addView(round(R.drawable.ic_back, "Página anterior", 76, onPrev), LinearLayout.LayoutParams(ctx.dpi(76), ctx.dpi(76)))
+        play = round(R.drawable.ic_pause, "Pausar", 96, onToggle)
         row.addView(play, LinearLayout.LayoutParams(ctx.dpi(96), ctx.dpi(96)).apply {
             marginStart = ctx.dpi(22); marginEnd = ctx.dpi(22)
         })
-        row.addView(big("›", 34f, onNext), LinearLayout.LayoutParams(ctx.dpi(76), ctx.dpi(76)))
+        row.addView(round(R.drawable.ic_back, "Página siguiente", 76, onNext).apply { rotation = 180f },
+            LinearLayout.LayoutParams(ctx.dpi(76), ctx.dpi(76)))
         col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dpi(28) })
         col.addView(TextView(ctx).apply {
             text = "Volver al libro"
@@ -192,12 +189,12 @@ class RemoteControlPanel(
         if (isShowing) return
         view.alpha = 0f
         view.visibility = View.VISIBLE
-        view.animate().alpha(1f).setDuration(220).start()
+        view.animate().alpha(1f).setDuration(220).setInterpolator(Motion.easeOut).start()
     }
 
     fun hide() {
         if (!isShowing) return
-        view.animate().alpha(0f).setDuration(180).withEndAction { view.visibility = View.GONE }.start()
+        view.animate().alpha(0f).setDuration(160).setInterpolator(Motion.easeOut).withEndAction { view.visibility = View.GONE }.start()
     }
 
     fun update(coverBmp: Bitmap?, bookTitle: String, chapterTitle: String, pageNum: Int, total: Int, playing: Boolean, accentColor: Int) {
@@ -208,7 +205,8 @@ class RemoteControlPanel(
         progress.setIndicatorColor(accent)
         progress.progress = if (total > 1) (pageNum * 1000 / (total - 1)) else 0
         page.text = "Página ${pageNum + 1} de $total"
-        play.text = if (playing) "❚❚" else "▶"
+        play.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        play.contentDescription = if (playing) "Pausar" else "Reproducir"
         play.background = roundRect(if (playing) accent else 0x22FFFFFF, ctx.dp(48f))
     }
 }

@@ -135,3 +135,16 @@ class WordLookupTest {
         assertTrue(w.needsLookup())
     }
 }
+
+class VocabMarksTest {
+    @Test fun findsWholeWordsOnly() {
+        val text = "El Lector leía; otro lector-lectora no. Sombrío y sombríos."
+        val r = Vocabulary.findWords(text, setOf("lector", "sombrío"))
+        val found = r.map { text.substring(it.first, it.last + 1) }
+        assertEquals(listOf("Lector", "lector", "Sombrío"), found)
+    }
+
+    @Test fun emptySetFindsNothing() {
+        assertTrue(Vocabulary.findWords("cualquier texto", emptySet()).isEmpty())
+    }
+}

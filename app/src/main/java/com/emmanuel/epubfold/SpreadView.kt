@@ -409,7 +409,7 @@ class SpreadView(context: Context) : View(context) {
         animateFlipTo(k, k.completeToFlipped, bump = animation == PageAnimation.CURL)
     }
 
-    private fun animateFlipTo(k: Flip, toFlipped: Boolean, bump: Boolean) {
+    private fun animateFlipTo(k: Flip, toFlipped: Boolean, bump: Boolean, releaseVelocity: Float = 0f) {
         val fromX = t.x
         val fromY = t.y
         val toX = if (toFlipped) k.flippedX else k.cornerX
@@ -418,12 +418,19 @@ class SpreadView(context: Context) : View(context) {
         val dist = abs(toX - fromX) / travel
         val lift = (if (k.cornerY > 0) -1f else 1f) * height * 0.16f
         flipAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = when {
-                bump -> 640L
-                animation == PageAnimation.SLIDE -> (150 + 260 * dist).toLong()
-                else -> (190 + 420 * dist).toLong()
+            val factor = if (bump) 1.2f else 1.6f
+            val base = when {
+                bump -> 520L
+                animation == PageAnimation.SLIDE -> (140 + 240 * dist).toLong()
+                else -> (170 + 380 * dist).toLong()
             }
-            interpolator = DecelerateInterpolator(if (bump) 1.2f else 1.6f)
+            // Igual que en el lector de texto: la hoja continúa a la velocidad del dedo
+            val pxPerMs = releaseVelocity / 1000f
+            val distPx = kotlin.math.hypot(toX - fromX, toY - fromY)
+            duration = if (pxPerMs > 0.4f && distPx > 1f) {
+                (distPx * 2f * factor / pxPerMs).toLong().coerceIn(120L, base)
+            } else base
+            interpolator = DecelerateInterpolator(factor)
             addUpdateListener {
                 val v = it.animatedValue as Float
                 t.set(fromX + (toX - fromX) * v, fromY + (toY - fromY) * v)
@@ -799,7 +806,8 @@ class SpreadView(context: Context) : View(context) {
                                 k.completeToFlipped -> pr > 0.22f
                                 else -> pr > 0.78f
                             }
-                            animateFlipTo(k, toFlipped, bump = false)
+                            val towards = if (toFlipped == (k.flippedX > k.cornerX)) vx else -vx
+                            animateFlipTo(k, toFlipped, bump = false, releaseVelocity = kotlin.math.max(0f, towards))
                         }
                         velocity?.recycle()
                         velocity = null

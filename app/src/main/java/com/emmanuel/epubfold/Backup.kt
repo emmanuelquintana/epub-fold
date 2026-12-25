@@ -25,6 +25,7 @@ object Backup {
             put("created", System.currentTimeMillis())
             put("prefs", ReaderPrefs(context).toJson())
             put("stats", ReadingStats(context).toJson())
+            put("vocab", Vocabulary(context).cloudJson())
             put("books", JSONArray().apply {
                 books.forEach { b ->
                     put(bookJson(context, b).apply {
@@ -149,6 +150,7 @@ object Backup {
             if (local != null && mergeBook(context, local, o)) updated++
         }
         json.optJSONObject("stats")?.let { ReadingStats(context).mergeFrom(it) }
+        json.optString("vocab").takeIf { it.isNotEmpty() }?.let { Vocabulary(context).mergeCloud(it) }
         json.optJSONObject("prefs")?.let { ReaderPrefs(context).fromJson(it) }
         tmp.deleteRecursively()
         return Result(arr.length(), updated, added)

@@ -258,6 +258,7 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
         bookView.chapterTitle = { ch -> book?.chapterTitle(ch) ?: "" }
         bookView.isBookmarked = { idx -> bookmarkFor(idx) != null }
         bookView.highlightsFor = { ch -> notes.highlightsIn(ch) }
+        bookView.vocabFor = { ch -> vocabMarksIn(ch) }
         bookView.animation = prefs.animation
 
         readAloud = ReadAloud(
@@ -301,6 +302,13 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
         findViewById<View>(R.id.toolSearch).setOnClickListener { showSearch() }
         findViewById<View>(R.id.toolListen).setOnClickListener { startListening(null) }
         findViewById<View>(R.id.toolThemes).setOnClickListener { showSettings() }
+        // Respuesta al apoyar el dedo en botones y herramientas
+        listOf(R.id.btnBack, R.id.btnBookmark, R.id.btnNight, R.id.btnPanel, R.id.playerToggle).forEach {
+            Motion.pressable(findViewById(it), 0.92f)
+        }
+        listOf(R.id.toolToc, R.id.toolSearch, R.id.toolListen, R.id.toolAssistant, R.id.toolThemes).forEach {
+            Motion.pressable(findViewById(it), 0.95f)
+        }
         findViewById<View>(R.id.toolAssistant).setOnClickListener { showAssistant() }
         playerToggle.setOnClickListener {
             if (readAloud.playing) readAloud.pause()
@@ -389,6 +397,8 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
     override fun onResume() {
         super.onResume()
         if (!::selectionMenu.isInitialized) return
+        // El vocabulario pudo cambiar en otra pantalla (palabras nuevas, borradas o sin marcar)
+        refreshVocabMarks()
         lastPageTime = SystemClock.elapsedRealtime()
         lastActivity = SystemClock.elapsedRealtime()
         checkAutoTheme()
@@ -554,7 +564,7 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
                 return true
             }
         }
-        val h = notes.highlightAt(chapter, offset) ?: return false
+        val h = notes.highlightAt(chapter, offset) ?: return showVocabWord(chapter, offset)
         val anchor = anchorFor(h.chapter, h.start, h.end) ?: return false
         if (overlayVisible) setOverlay(false)
         val actions = ArrayList<Pair<String, () -> Unit>>()
@@ -663,6 +673,96 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
         startActivity(Intent.createChooser(i, "Compartir"))
     }
 
+    // ---------------------------------------------------------------- vocabulario en el texto
+
+    private var vocabSet: Set<String>? = null
+    private val vocabMarks = HashMap<Int, List<IntRange>>()
+
+    private fun vocabMarksIn(chapter: Int): List<IntRange> {
+        if (!prefs.markVocab) return emptyList()
+        vocabMarks[chapter]?.let { return it }
+        val set = vocabSet ?: Vocabulary(this).words.map { Vocabulary.norm(it.word) }
+            .filter { it.length >= 2 }.toHashSet().also { vocabSet = it }
+        val text = bookView.paginator?.textOf(chapter) ?: return emptyList()
+        return Vocabulary.findWords(text, set).also { vocabMarks[chapter] = it }
+    }
+
+    /** Vuelve a buscar las palabras (tras guardar una nueva o volver del vocabulario). */
+    private fun refreshVocabMarks() {
+        vocabSet = null
+        vocabMarks.clear()
+        bookView.invalidate()
+    }
+
+    /** Toque sobre una palabra marcada: su significado sin salir del libro. */
+    private fun showVocabWord(chapter: Int, offset: Int): Boolean {
+        val r = vocabMarksIn(chapter).firstOrNull { offset in it } ?: return false
+        val text = bookView.paginator?.textOf(chapter) ?: return false
+        val word = text.subSequence(r.first, r.last + 1).toString()
+        val vocab = Vocabulary(this)
+        val w = vocab.find(word) ?: return false
+        if (overlayVisible) setOverlay(false)
+        val dialog = com.google.android.material.bottomsheet.BottomSheetDialog(this)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpi(22), dpi(14), dpi(22), dpi(28))
+        }
+        col.addView(TextView(this).apply {
+            this.text = w.word
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.BOLD)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 26f)
+            setTextColor(color(R.color.label))
+        })
+        if (w.translation.isNotBlank()) col.addView(TextView(this).apply {
+            this.text = w.translation
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18f)
+            setTextColor(color(R.color.accent))
+            setPadding(0, dpi(6), 0, 0)
+        })
+        col.addView(TextView(this).apply {
+            this.text = w.meaning.ifBlank { if (w.translation.isBlank()) "Aún sin significado: se buscará solo." else "" }
+            setTextAppearance(R.style.Text_Body)
+            setPadding(0, dpi(6), 0, 0)
+            visibility = if (this.text.isNullOrBlank()) View.GONE else View.VISIBLE
+        })
+        col.addView(TextView(this).apply {
+            this.text = "Está en tu vocabulario · nivel ${w.box}"
+            setTextAppearance(R.style.Text_Footnote)
+            setPadding(0, dpi(10), 0, dpi(14))
+        })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun action(label: String, filled: Boolean, onClick: () -> Unit) = TextView(this).apply {
+            this.text = label
+            gravity = android.view.Gravity.CENTER
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(if (filled) 0xFFFFFFFF.toInt() else color(R.color.accent))
+            background = roundRect(if (filled) color(R.color.accent) else color(R.color.fill), dp(12f))
+            minimumHeight = dpi(48)
+            setPadding(dpi(12), dpi(12), dpi(12), dpi(12))
+            setOnClickListener { onClick() }
+            Motion.pressable(this)
+        }
+        val lp = { LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpi(4); marginEnd = dpi(4) } }
+        row.addView(action("Ya la sé", false) {
+            vocab.answer(w, 1)
+            dialog.dismiss()
+            toast("¡Bien! «${w.word}» sube de nivel")
+        }, lp())
+        row.addView(action("Buscar", true) {
+            dialog.dismiss()
+            LookupSheet(this, lifecycleScope, prefs, w.lang.ifBlank { book?.language ?: "" }) { m ->
+                Vocabulary(this).setMeaning(w.word, m)
+            }.show(w.word, translateFirst = false)
+        }, lp())
+        col.addView(row)
+        dialog.setContentView(col)
+        dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
+        dialog.behavior.maxWidth = dpi(560)
+        dialog.show()
+        return true
+    }
+
     private fun lookup(text: String, translate: Boolean, sel: BookView.TextSelection? = null) {
         val word = text.trim()
         val isWord = !word.contains(' ') && word.length in 2..40
@@ -681,7 +781,10 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
         }
         sheet.show(text, translate)
         // Lo que no se vea en la hoja (la traducción si definiste, o al revés) se busca solo
-        if (isWord) handler.postDelayed({ WordLookup.fillPending(applicationContext, limit = 5) }, 6000)
+        if (isWord) {
+            handler.postDelayed({ WordLookup.fillPending(applicationContext, limit = 5) }, 6000)
+            refreshVocabMarks()
+        }
     }
 
     // ---------------------------------------------------------------- páginas o desplazamiento continuo
@@ -916,7 +1019,7 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
             setOnClickListener { onClick() }
         }
         row.addView(button("‹ Anterior") { turnPage(false) }, LinearLayout.LayoutParams(0, -2, 1f))
-        flexPlay = button("▶ Escuchar") {
+        flexPlay = button("Escuchar") {
             if (readAloud.playing) readAloud.pause()
             else if (player.visibility == View.VISIBLE) readAloud.play(this, readAloud.chapter, readAloud.offset)
             else startListening(null)
@@ -1047,9 +1150,64 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
         val now = SystemClock.elapsedRealtime()
         if (lastActivity > 0L) {
             val dt = ((now - lastActivity) / 1000L).toInt()
+            val goal = prefs.dailyGoalMin.coerceAtLeast(1) * 60
+            val before = stats.todaySeconds()
             stats.addSeconds(min(dt, 180), entry.key)
+            if (before < goal && stats.todaySeconds() >= goal) celebrateGoal()
         }
         lastActivity = now
+    }
+
+    /** Meta diaria cumplida: una vez al día, un aviso discreto arriba con la racha. */
+    private fun celebrateGoal() {
+        val sp = getSharedPreferences("goal", MODE_PRIVATE)
+        val today = ReadingStats.dayKey(java.util.Calendar.getInstance())
+        if (sp.getString("celebrated", "") == today) return
+        sp.edit().putString("celebrated", today).apply()
+        val streak = stats.streak(prefs.dailyGoalMin)
+        val root = findViewById<FrameLayout>(R.id.root)
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpi(16), dpi(10), dpi(18), dpi(10))
+            background = roundRect(color(R.color.accent), dp(22f))
+            elevation = dp(6f)
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_check)
+                imageTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt())
+            }, LinearLayout.LayoutParams(dpi(20), dpi(20)).apply { marginEnd = dpi(8) })
+            addView(TextView(context).apply {
+                text = "Meta de hoy cumplida" + if (streak > 1) " · $streak días seguidos" else ""
+                setTextColor(0xFFFFFFFF.toInt())
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val top = ViewCompat.getRootWindowInsets(root)
+            ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())?.top ?: 0
+        root.addView(pill, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        ).apply { topMargin = top + dpi(12) })
+        root.performHapticFeedback(
+            if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM
+            else android.view.HapticFeedbackConstants.VIRTUAL_KEY
+        )
+        if (!Motion.enabled()) {
+            handler.postDelayed({ root.removeView(pill) }, 3200)
+            return
+        }
+        pill.alpha = 0f
+        pill.translationY = -dp(16f)
+        pill.scaleX = 0.94f
+        pill.scaleY = 0.94f
+        pill.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+            .setDuration(360).setInterpolator(Motion.drawer)
+            .withEndAction {
+                pill.animate().alpha(0f).translationY(-dp(10f)).setStartDelay(2600).setDuration(200)
+                    .setInterpolator(Motion.easeOut).withEndAction { root.removeView(pill) }.start()
+            }.start()
     }
 
     private fun savePosition() {
@@ -1261,7 +1419,7 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
     private fun updatePlayer() {
         refreshRemote()
         playerToggle.setImageResource(if (readAloud.playing) R.drawable.ic_pause else R.drawable.ic_play)
-        flexPlay?.text = if (readAloud.playing) "❚❚ Pausa" else "▶ Escuchar"
+        flexPlay?.text = if (readAloud.playing) "Pausa" else "Escuchar"
         val r = readAloud.rate
         playerRate.text = if (r == r.toInt().toFloat()) "${r.toInt()}×" else "${r}×".replace('.', ',')
     }
@@ -1321,7 +1479,7 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
         btnNight.setImageResource(if (t.isDark) R.drawable.ic_sun else R.drawable.ic_moon)
         val circle = ColorUtils.blendARGB(t.paper, t.text, 0.08f)
         listOf(R.id.btnBack, R.id.btnBookmark, R.id.btnNight, R.id.btnPanel).forEach {
-            findViewById<View>(it).background = roundRect(circle, dp(19f))
+            findViewById<View>(it).background = roundRect(circle, dp(22f))
         }
         listOf(R.id.iconToc, R.id.iconSearch, R.id.iconListen, R.id.iconThemes, R.id.iconAssistant).forEach {
             findViewById<ImageView>(it).imageTintList = tint
@@ -1381,6 +1539,7 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
             onScrollMode = { relayout() },
             onHandsFree = { startHandsFree() },
             onTranslatePage = { showTranslationSheet() },
+            onVocabMarks = { refreshVocabMarks() },
         ).show()
     }
 
@@ -1399,10 +1558,12 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
                 v.alpha = 0f
                 v.translationY = dy
                 v.visibility = View.VISIBLE
-                v.animate().alpha(1f).translationY(0f).setDuration(220)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+                v.animate().alpha(1f).translationY(0f).setDuration(260)
+                    .setInterpolator(Motion.easeOut).start()
             } else {
-                v.animate().alpha(0f).translationY(dy).setDuration(180)
+                // Salir más rápido que entrar: el sistema responde, el lector ya decidió
+                v.animate().alpha(0f).translationY(dy).setDuration(170)
+                    .setInterpolator(Motion.easeOut)
                     .withEndAction { v.visibility = View.GONE }.start()
             }
         }

@@ -159,6 +159,18 @@ class LibraryActivity : AppCompatActivity() {
         list.layoutManager = glm
         adapter = LibraryAdapter()
         list.adapter = adapter
+        list.itemAnimator = androidx.recyclerview.widget.DefaultItemAnimator().apply {
+            supportsChangeAnimations = false // sin parpadeo al actualizar progreso o portada
+            addDuration = 220
+            removeDuration = 160
+            moveDuration = 280
+        }
+        // Entrada escalonada de las portadas solo al abrir la app (no en cada recreación)
+        if (savedInstanceState == null && Motion.enabled()) {
+            list.layoutAnimation = android.view.animation.LayoutAnimationController(
+                android.view.animation.AnimationUtils.loadAnimation(this, R.anim.item_enter), 0.06f,
+            ).apply { interpolator = Motion.easeOut }
+        }
 
         // Título grande que se convierte en título compacto al desplazar (iOS)
         list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -987,7 +999,7 @@ class LibraryActivity : AppCompatActivity() {
         private var first = true
 
         fun submit(list: List<BookEntry>, heroBook: BookEntry?, totalBooks: Int) {
-            val old = items.size
+            val oldItems = items
             items = list
             hero = heroBook
             total = totalBooks
@@ -999,14 +1011,19 @@ class LibraryActivity : AppCompatActivity() {
             }
             // La cabecera se actualiza con payload para no perder el foco del buscador
             notifyItemChanged(0, "header")
-            val n = list.size
-            if (n > old) {
-                notifyItemRangeChanged(1, old)
-                notifyItemRangeInserted(1 + old, n - old)
-            } else {
-                notifyItemRangeChanged(1, n)
-                if (old > n) notifyItemRangeRemoved(1 + n, old - n)
-            }
+            // Diferencias reales: al buscar, filtrar u ordenar, las portadas se desplazan a su sitio
+            // en vez de redibujarse todas de golpe
+            androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
+                override fun getOldListSize() = oldItems.size
+                override fun getNewListSize() = list.size
+                override fun areItemsTheSame(o: Int, n: Int) = oldItems[o].id == list[n].id
+                override fun areContentsTheSame(o: Int, n: Int) = oldItems[o] == list[n]
+            }).dispatchUpdatesTo(object : androidx.recyclerview.widget.ListUpdateCallback {
+                override fun onInserted(position: Int, count: Int) = notifyItemRangeInserted(position + 1, count)
+                override fun onRemoved(position: Int, count: Int) = notifyItemRangeRemoved(position + 1, count)
+                override fun onMoved(fromPosition: Int, toPosition: Int) = notifyItemMoved(fromPosition + 1, toPosition + 1)
+                override fun onChanged(position: Int, count: Int, payload: Any?) = notifyItemRangeChanged(position + 1, count, payload)
+            })
         }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
@@ -1144,11 +1161,32 @@ class LibraryActivity : AppCompatActivity() {
 
         fun bind(books: List<BookEntry>, hero: BookEntry?) {
             val total = adapter.total
-            count.text = when (total) {
+            val countLabel = when (total) {
                 0 -> ""
                 1 -> "1 libro"
                 else -> "$total libros"
             }
+            // Racha y meta de hoy junto al número de libros; toca para ver las estadísticas
+            val st = ReadingStats(this@LibraryActivity)
+            val goal = prefs.dailyGoalMin.coerceAtLeast(1)
+            val streak = st.streak(goal)
+            val todayMin = st.todaySeconds() / 60
+            val extra = when {
+                streak > 1 -> "$streak días seguidos"
+                todayMin >= goal -> "Meta de hoy cumplida"
+                todayMin > 0 -> "Hoy $todayMin de $goal min"
+                else -> ""
+            }
+            count.text = if (extra.isEmpty()) countLabel else android.text.SpannableStringBuilder(countLabel).apply {
+                append("  ·  ")
+                val s = length
+                append(extra)
+                setSpan(android.text.style.ForegroundColorSpan(color(R.color.accent)), s, length, 0)
+            }
+            count.contentDescription = listOf(countLabel, extra).filter { it.isNotEmpty() }.joinToString(", ")
+            count.setOnClickListener(if (extra.isEmpty()) null else View.OnClickListener {
+                startActivity(Intent(this@LibraryActivity, StatsActivity::class.java))
+            })
             bindChips()
             val libEmpty = total == 0
             count.visibility = if (libEmpty) View.GONE else View.VISIBLE
@@ -1205,17 +1243,14 @@ class LibraryActivity : AppCompatActivity() {
                     status.setTextColor(color(R.color.label_secondary))
                 }
             }
-            // Portada con proporción 2:3
-            itemView.post {
-                val w = coverCard.width
-                if (w > 0 && coverCard.layoutParams.height != w * 3 / 2) {
-                    coverCard.layoutParams.height = w * 3 / 2
-                    coverCard.requestLayout()
-                }
-            }
             bindCover(e.coverPath, e.title, cover, coverTitle)
             coverCard.setOnClickListener { openBook(e) }
             coverCard.setOnLongClickListener { showBookMenu(it, e); true }
+            coverCard.contentDescription = e.title
+        }
+
+        init {
+            Motion.pressable(coverCard, 0.96f)
         }
     }
 }

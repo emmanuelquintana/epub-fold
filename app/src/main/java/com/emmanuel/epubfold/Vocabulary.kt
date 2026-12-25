@@ -27,6 +27,8 @@ data class VocabWord(
     val end: Int = -1,
     /** Última búsqueda automática de significado (0 = pendiente). */
     val lookedUp: Long = 0L,
+    /** Último cambio (para decidir qué copia gana al sincronizar con la nube). */
+    val updated: Long = 0L,
 ) {
     /** Lo más útil para la tarjeta: la traducción y, si hay, la definición. */
     val summary: String
@@ -46,7 +48,10 @@ data class VocabWord(
 class Vocabulary(context: Context) {
 
     private val file = File(context.filesDir, "vocab.json")
+    /** Palabras borradas (palabra normalizada → cuándo), para que no reaparezcan al sincronizar. */
+    private val removedFile = File(context.filesDir, "vocab_removed.json")
     val words: MutableList<VocabWord> = ArrayList()
+    private val removed = HashMap<String, Long>()
 
     init {
         synchronized(LOCK) { load() }
@@ -122,7 +127,66 @@ class Vocabulary(context: Context) {
     }
 
     fun remove(w: VocabWord) {
-        mutate { words.removeAll { norm(it.word) == norm(w.word) } }
+        mutate {
+            words.removeAll { norm(it.word) == norm(w.word) }
+            removed[norm(w.word)] = System.currentTimeMillis()
+        }
+    }
+
+    // ---------------------------------------------------------------- nube
+
+    /** Todo el vocabulario (con lo borrado) en un JSON para guardarlo en la cuenta. */
+    fun cloudJson(): String = synchronized(LOCK) {
+        load()
+        val arr = JSONArray()
+        words.forEach { arr.put(toJson(it)) }
+        val del = JSONObject()
+        val cutoff = System.currentTimeMillis() - 180 * 86_400_000L
+        removed.filterValues { it > cutoff }.forEach { (k, v) -> del.put(k, v) }
+        val full = JSONObject().put("words", arr).put("removed", del).toString()
+        if (full.length < 900_000) return@synchronized full
+        // Un documento de Firestore admite 1 MB: con miles de palabras se recortan las frases
+        val slim = JSONArray()
+        words.forEach { slim.put(toJson(it.copy(context = it.context.take(120)))) }
+        JSONObject().put("words", slim).put("removed", del).toString()
+    }
+
+    /**
+     * Une lo que hay en la nube con lo local: gana la copia cambiada más tarde, pero sin perder
+     * un significado o una traducción que solo tenga la otra. Lo borrado en un dispositivo
+     * se borra en todos (si se borró después del último cambio de la palabra).
+     */
+    fun mergeCloud(json: String): Int = mutate {
+        val o = runCatching { JSONObject(json) }.getOrNull() ?: return@mutate 0
+        o.optJSONObject("removed")?.let { del ->
+            del.keys().forEach { k -> removed[k] = maxOf(removed[k] ?: 0L, del.optLong(k)) }
+        }
+        val byKey = LinkedHashMap<String, VocabWord>()
+        words.forEach { byKey[norm(it.word)] = it }
+        var added = 0
+        val arr = o.optJSONArray("words") ?: JSONArray()
+        for (i in 0 until arr.length()) {
+            val r = fromJson(arr.getJSONObject(i))
+            val k = norm(r.word)
+            if (k.isEmpty()) continue
+            val l = byKey[k]
+            byKey[k] = when {
+                l == null -> { added++; r }
+                r.updated > l.updated -> r.copy(
+                    meaning = r.meaning.ifBlank { l.meaning },
+                    translation = r.translation.ifBlank { l.translation },
+                    context = r.context.ifBlank { l.context },
+                )
+                else -> l.copy(
+                    meaning = l.meaning.ifBlank { r.meaning },
+                    translation = l.translation.ifBlank { r.translation },
+                    context = l.context.ifBlank { r.context },
+                )
+            }
+        }
+        words.clear()
+        words += byKey.values.filter { w -> (removed[norm(w.word)] ?: 0L) < maxOf(w.updated, w.created) }
+        added
     }
 
     /** Palabras para repasar hoy. */
@@ -162,55 +226,50 @@ class Vocabulary(context: Context) {
 
     private fun <T> mutate(block: () -> T): T = synchronized(LOCK) {
         load()
+        val before = words.associateBy { norm(it.word) }
         val r = block()
+        // Marca la hora del cambio en las palabras nuevas o modificadas (no si vienen de la nube)
+        val now = System.currentTimeMillis()
+        for (i in words.indices) {
+            val w = words[i]
+            val b = before[norm(w.word)]
+            if (b == null && w.updated == 0L) words[i] = w.copy(updated = now)
+            else if (b != null && b != w && b.updated == w.updated) words[i] = w.copy(updated = now)
+        }
         save()
         r
     }
 
     private fun load() {
         words.clear()
+        removed.clear()
+        if (removedFile.exists()) runCatching {
+            val o = JSONObject(removedFile.readText())
+            o.keys().forEach { k -> removed[k] = o.optLong(k) }
+        }
         if (!file.exists()) return
         runCatching {
             val arr = JSONArray(file.readText())
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                var meaning = o.optString("meaning")
-                var translation = o.optString("translation")
-                // Versiones anteriores guardaban la traducción como «→ …» en el significado
-                if (translation.isEmpty() && meaning.startsWith("→")) {
-                    translation = meaning.removePrefix("→").trim()
-                    meaning = ""
-                }
-                words += VocabWord(
-                    o.optString("word"), o.optString("context"), meaning, o.optString("book"),
-                    o.optLong("created"), o.optInt("box"), o.optLong("due"),
-                    translation = translation,
-                    lang = o.optString("lang"),
-                    bookId = o.optString("bookId"),
-                    chapter = o.optInt("chapter", -1),
-                    start = o.optInt("start", -1),
-                    end = o.optInt("end", -1),
-                    lookedUp = o.optLong("lookedUp"),
-                )
-            }
+            for (i in 0 until arr.length()) words += fromJson(arr.getJSONObject(i))
         }
     }
 
     private fun save() {
         val arr = JSONArray()
-        words.forEach {
-            arr.put(
-                JSONObject().put("word", it.word).put("context", it.context).put("meaning", it.meaning)
-                    .put("book", it.book).put("created", it.created).put("box", it.box).put("due", it.due)
-                    .put("translation", it.translation).put("lang", it.lang).put("bookId", it.bookId)
-                    .put("chapter", it.chapter).put("start", it.start).put("end", it.end)
-                    .put("lookedUp", it.lookedUp)
-            )
+        words.forEach { arr.put(toJson(it)) }
+        writeAtomic(file, arr.toString())
+        if (removed.isNotEmpty()) {
+            val o = JSONObject()
+            removed.forEach { (k, v) -> o.put(k, v) }
+            writeAtomic(removedFile, o.toString())
         }
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(arr.toString())
-        if (!tmp.renameTo(file)) {
-            file.writeText(arr.toString())
+    }
+
+    private fun writeAtomic(f: File, text: String) {
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(f)) {
+            f.writeText(text)
             tmp.delete()
         }
     }
@@ -218,7 +277,55 @@ class Vocabulary(context: Context) {
     companion object {
         private val LOCK = Any()
 
+        private fun toJson(it: VocabWord): JSONObject =
+            JSONObject().put("word", it.word).put("context", it.context).put("meaning", it.meaning)
+                .put("book", it.book).put("created", it.created).put("box", it.box).put("due", it.due)
+                .put("translation", it.translation).put("lang", it.lang).put("bookId", it.bookId)
+                .put("chapter", it.chapter).put("start", it.start).put("end", it.end)
+                .put("lookedUp", it.lookedUp).put("updated", it.updated)
+
+        private fun fromJson(o: JSONObject): VocabWord {
+            var meaning = o.optString("meaning")
+            var translation = o.optString("translation")
+            // Versiones anteriores guardaban la traducción como «→ …» en el significado
+            if (translation.isEmpty() && meaning.startsWith("→")) {
+                translation = meaning.removePrefix("→").trim()
+                meaning = ""
+            }
+            return VocabWord(
+                o.optString("word"), o.optString("context"), meaning, o.optString("book"),
+                o.optLong("created"), o.optInt("box"), o.optLong("due"),
+                translation = translation,
+                lang = o.optString("lang"),
+                bookId = o.optString("bookId"),
+                chapter = o.optInt("chapter", -1),
+                start = o.optInt("start", -1),
+                end = o.optInt("end", -1),
+                lookedUp = o.optLong("lookedUp"),
+                updated = o.optLong("updated"),
+            )
+        }
+
         fun norm(w: String) = w.trim().trim { !it.isLetterOrDigit() }.lowercase()
+
+        /**
+         * Dónde aparecen en [text] las palabras de [set] (ya normalizadas), como palabras completas.
+         * Un solo recorrido del texto: cientos de palabras no lo hacen más lento.
+         */
+        fun findWords(text: CharSequence, set: Set<String>, limit: Int = 3000): List<IntRange> {
+            if (set.isEmpty()) return emptyList()
+            val out = ArrayList<IntRange>()
+            val n = text.length
+            var i = 0
+            while (i < n && out.size < limit) {
+                if (!text[i].isLetterOrDigit()) { i++; continue }
+                var j = i
+                while (j < n && text[j].isLetterOrDigit()) j++
+                if (text.subSequence(i, j).toString().lowercase() in set) out += i until j
+                i = j
+            }
+            return out
+        }
 
         /** Frase que contiene [start]..[end] dentro de [text] (para dar contexto a la palabra). */
         fun sentenceAround(text: CharSequence, start: Int, end: Int): String {

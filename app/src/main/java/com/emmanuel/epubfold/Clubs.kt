@@ -135,6 +135,57 @@ object Clubs {
         db().collection("clubs").document(id).collection("comments").document(commentId).delete().await()
     }
 
+    // ---------------------------------------------------------------- moderación
+
+    private fun sp(context: Context) = context.applicationContext.getSharedPreferences("clubs", Context.MODE_PRIVATE)
+
+    /** Usuarios bloqueados (uid → nombre): sus comentarios y su progreso no se muestran. */
+    fun blocked(context: Context): Map<String, String> = runCatching {
+        val o = org.json.JSONObject(sp(context).getString("blocked", "{}") ?: "{}")
+        o.keys().asSequence().associateWith { o.optString(it) }
+    }.getOrDefault(emptyMap())
+
+    private fun saveBlocked(context: Context, map: Map<String, String>) {
+        val o = org.json.JSONObject()
+        map.forEach { (k, v) -> o.put(k, v) }
+        sp(context).edit().putString("blocked", o.toString()).apply()
+    }
+
+    /** Bloquea o desbloquea y lo guarda también en tu cuenta, para tus otros dispositivos. */
+    suspend fun setBlocked(context: Context, uid: String, name: String, block: Boolean) {
+        val map = blocked(context).toMutableMap()
+        if (block) map[uid] = name else map.remove(uid)
+        saveBlocked(context, map)
+        val me = uid(context) ?: return
+        runCatching {
+            db().collection("users").document(me).collection("meta").document("blocked")
+                .set(mapOf("users" to map)).await()
+        }
+    }
+
+    /** Une la lista de bloqueados de la cuenta con la local. */
+    suspend fun syncBlocked(context: Context) {
+        val me = uid(context) ?: return
+        runCatching {
+            val doc = db().collection("users").document(me).collection("meta").document("blocked").get().await()
+            @Suppress("UNCHECKED_CAST")
+            val remote = (doc.get("users") as? Map<String, Any?>)?.mapValues { it.value?.toString() ?: "" } ?: emptyMap()
+            if (remote.isNotEmpty()) saveBlocked(context, blocked(context) + remote)
+        }
+    }
+
+    /**
+     * Denuncia un comentario. Se guarda en tu cuenta (users/{uid}/reports), que el equipo
+     * revisa desde la consola de Firebase, con copia del texto por si su autor lo borra.
+     */
+    suspend fun report(context: Context, clubId: String, c: Comment, reason: String) {
+        val me = uid(context) ?: throw IllegalStateException("Inicia sesión primero")
+        db().collection("users").document(me).collection("reports").add(mapOf(
+            "clubId" to clubId, "commentId" to c.id, "reportedUid" to c.uid, "reportedName" to c.name,
+            "text" to c.text, "reason" to reason, "created" to System.currentTimeMillis(),
+        )).await()
+    }
+
     private suspend fun pushProgressNow(context: Context, book: BookEntry, clubId: String) {
         val u = uid(context) ?: return
         db().collection("clubs").document(clubId).collection("progress").document(u).set(mapOf(
@@ -282,6 +333,7 @@ class ClubActivity : GroupedActivity() {
     private fun load() {
         lifecycleScope.launch {
             val r = runCatching {
+                Clubs.syncBlocked(this@ClubActivity)
                 val c = Clubs.get(clubId)
                 Triple(c, Clubs.progress(clubId), Clubs.comments(clubId))
             }
@@ -325,7 +377,8 @@ class ClubActivity : GroupedActivity() {
         caption("Progreso")
         val pg = group()
         if (progress.isEmpty()) pg.addView(paragraph("Nadie ha empezado todavía."))
-        progress.forEach { p ->
+        val blockedUsers = Clubs.blocked(this)
+        progress.filter { it.uid !in blockedUsers }.forEach { p ->
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dpi(16), dpi(12), dpi(16), dpi(12))
@@ -349,19 +402,27 @@ class ClubActivity : GroupedActivity() {
         caption("Comentarios")
         val cm = group()
         cm.rows(row("Escribir un comentario…", if (mine != null) "Sobre: ${titles(myChapter.coerceAtLeast(0))}" else null) { compose(mine) })
-        if (comments.isEmpty()) cm.rows(paragraph("Sin comentarios todavía."))
-        comments.forEach { k ->
+        val blocked = Clubs.blocked(this)
+        val visible = comments.filter { it.uid !in blocked }
+        if (visible.isEmpty()) cm.rows(paragraph("Sin comentarios todavía."))
+        visible.forEach { k ->
             val hidden = mine != null && k.chapter > myChapter && k.uid != me && k.id !in revealed
             val who = if (k.uid == me) "Tú" else k.name
             val chapterName = k.chapterTitle.ifEmpty { titles(k.chapter) }
             cm.rows(
-                if (hidden) row("🔒 Comentario de $who", "$chapterName · aún no llegas ahí. Toca para verlo igualmente.", plain = true) {
+                if (hidden) row("Comentario de $who (con spoilers)", "$chapterName · aún no llegas ahí. Toca para verlo igualmente.", plain = true) {
                     revealed += k.id
                     rebuild()
                 } else row(k.text, "$who · $chapterName · " + android.text.format.DateUtils.getRelativeTimeSpanString(k.created),
-                    plain = true, onLongClick = if (k.uid == me) ({ deleteComment(k) }) else null)
+                    plain = true, onLongClick = if (k.uid == me) ({ deleteComment(k) }) else ({ moderate(k) }))
             )
         }
+        val hiddenCount = comments.size - visible.size
+        if (hiddenCount > 0) cm.rows(row(
+            "$hiddenCount ${if (hiddenCount == 1) "comentario oculto" else "comentarios ocultos"} de personas bloqueadas",
+            "Toca para gestionar a quién bloqueaste",
+        ) { manageBlocked() })
+        footnote("Mantén pulsado el comentario de otra persona para denunciarlo o bloquearla.")
 
         spacer(22)
         group().rows(row("Salir del club", destructive = true) {
@@ -399,6 +460,70 @@ class ClubActivity : GroupedActivity() {
                         .onSuccess { load() }.onFailure { toast("No se pudo publicar: ${it.message}") }
                 }
             }
+            .show()
+    }
+
+    /** Denunciar un comentario o bloquear a su autor (exigido por Google Play para contenido de usuarios). */
+    private fun moderate(k: Clubs.Comment) {
+        val name = k.name.ifEmpty { "esta persona" }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Comentario de $name")
+            .setItems(arrayOf("Denunciar comentario…", "Bloquear a $name")) { _, which ->
+                if (which == 0) report(k) else block(k)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun report(k: Clubs.Comment) {
+        val reasons = arrayOf("Spam o publicidad", "Acoso u ofensas", "Contenido sexual o violento", "Spoiler sin aviso", "Otro motivo")
+        MaterialAlertDialogBuilder(this)
+            .setTitle("¿Por qué lo denuncias?")
+            .setItems(reasons) { _, i ->
+                lifecycleScope.launch {
+                    runCatching { Clubs.report(this@ClubActivity, clubId, k, reasons[i]) }
+                        .onSuccess {
+                            MaterialAlertDialogBuilder(this@ClubActivity)
+                                .setTitle("Gracias por avisar")
+                                .setMessage("Revisaremos el comentario. Si quieres dejar de ver lo que escribe esta persona, puedes bloquearla.")
+                                .setPositiveButton("Bloquear") { _, _ -> block(k) }
+                                .setNegativeButton("Listo", null)
+                                .show()
+                        }
+                        .onFailure { toast("No se pudo enviar la denuncia: ${it.message}") }
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun block(k: Clubs.Comment) {
+        val name = k.name.ifEmpty { "esta persona" }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("¿Bloquear a $name?")
+            .setMessage("Dejarás de ver sus comentarios y su progreso en todos tus clubes. No se le avisa. Puedes desbloquearla cuando quieras.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Bloquear") { _, _ ->
+                lifecycleScope.launch {
+                    Clubs.setBlocked(this@ClubActivity, k.uid, k.name, true)
+                    rebuild()
+                }
+            }
+            .show()
+    }
+
+    private fun manageBlocked() {
+        val list = Clubs.blocked(this).entries.toList()
+        if (list.isEmpty()) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Personas bloqueadas")
+            .setItems(list.map { "Desbloquear a " + it.value.ifEmpty { "Lector" } }.toTypedArray()) { _, i ->
+                lifecycleScope.launch {
+                    Clubs.setBlocked(this@ClubActivity, list[i].key, list[i].value, false)
+                    rebuild()
+                }
+            }
+            .setNegativeButton("Cerrar", null)
             .show()
     }
 

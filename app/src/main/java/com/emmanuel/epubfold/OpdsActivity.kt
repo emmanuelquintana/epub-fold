@@ -95,13 +95,8 @@ class OpdsActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dpi(16), dpi(8), dpi(16), dpi(4))
         }
-        bar.addView(TextView(this).apply {
-            text = "‹ Atrás"
-            setTextColor(color(R.color.accent))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            setPadding(0, dpi(8), dpi(16), dpi(8))
-            setOnClickListener { goBack() }
-        })
+        bar.addView(iconButton(R.drawable.ic_back, "Atrás", color(R.color.accent)) { goBack() },
+            LinearLayout.LayoutParams(dpi(48), dpi(48)).apply { marginStart = -dpi(12) })
         progress = ProgressBar(this).apply { visibility = View.GONE }
         bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         bar.addView(progress, LinearLayout.LayoutParams(dpi(24), dpi(24)))

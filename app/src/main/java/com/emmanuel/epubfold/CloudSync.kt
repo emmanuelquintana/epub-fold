@@ -202,6 +202,11 @@ object CloudSync {
             statsDoc.getString("days")?.let { runCatching { ReadingStats(context).mergeFrom(JSONObject(it)) } }
             statsDoc.getString("books")?.let { runCatching { ReadingStats(context).mergeBooks(JSONObject(it)) } }
             pushStats(context, u.uid)
+            // Vocabulario: un documento con todas las palabras (y las borradas, para no resucitarlas)
+            val vocabDoc = userDoc(u.uid).collection("vocab").document("all")
+            val vocab = Vocabulary(context)
+            vocabDoc.get().await().getString("data")?.let { vocab.mergeCloud(it) }
+            vocabDoc.set(mapOf("data" to vocab.cloudJson(), "updatedAt" to System.currentTimeMillis())).await()
         }
         ReaderPrefs(context).lastSync = System.currentTimeMillis()
         return SyncResult(pushed, pulled, cloudOnly)

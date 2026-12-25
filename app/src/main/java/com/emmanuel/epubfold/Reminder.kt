@@ -71,7 +71,9 @@ class ReminderReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 Reminder.schedule(context)
                 Inbox.schedule(context)
+                WordOfDay.schedule(context)
             }
+            WordOfDay.ACTION -> WordOfDay.show(context)
             else -> Reminder.show(context)
         }
     }

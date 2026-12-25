@@ -44,6 +44,9 @@ class VocabActivity : GroupedActivity() {
     private var fillJob: Job? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private val notifPermission = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted -> if (!granted) toast("Sin permiso de notificaciones la palabra del día no puede aparecer") }
 
     override fun build() {
         vocab = Vocabulary(this)
@@ -97,7 +100,13 @@ class VocabActivity : GroupedActivity() {
         col.addView(status)
 
         spacer(22)
+        val wod = WordOfDay.isOn(this)
         group().rows(
+            row(
+                "Palabra del día",
+                sub = "Un aviso diario con una palabra para repasar",
+                trailing = if (wod) minutesLabel(WordOfDay.minute(this)) else "No",
+            ) { wordOfDaySettings() },
             row("Exportar a Anki…", sub = "Archivo de texto: palabra, significado, frase y libro") { exportAnki() },
         )
         footnote("Toca una palabra para ver su ficha. Mantén pulsada para borrarla.")
@@ -359,13 +368,8 @@ class VocabActivity : GroupedActivity() {
 
     // ---------------------------------------------------------------- pronunciación
 
-    private fun speakButton(w: VocabWord) = TextView(this).apply {
-        text = "🔊"
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-        contentDescription = "Escuchar pronunciación"
-        setPadding(dpi(8), dpi(4), dpi(8), dpi(4))
-        setOnClickListener { speak(w) }
-    }
+    private fun speakButton(w: VocabWord) =
+        iconButton(R.drawable.ic_volume, "Escuchar pronunciación de ${w.word}", color(R.color.accent)) { speak(w) }
 
     private fun speak(w: VocabWord) {
         val say = {
@@ -499,6 +503,33 @@ class VocabActivity : GroupedActivity() {
                 Vocabulary(this).add(word, "", "")
                 query = ""
                 rebuild()
+            }
+            .show()
+    }
+
+    private fun wordOfDaySettings() {
+        val on = WordOfDay.isOn(this)
+        fun pickTime() {
+            val m = WordOfDay.minute(this)
+            android.app.TimePickerDialog(this, { _, h, min ->
+                WordOfDay.set(this, true, h * 60 + min)
+                if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                rebuild()
+            }, m / 60, m % 60, true).show()
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Palabra del día")
+            .setMessage(
+                "Cada día, a la hora que elijas, una palabra de tu vocabulario que toca repasar, con su " +
+                    "significado y la frase donde la encontraste.\n\n" +
+                    if (on) "Activada a las ${minutesLabel(WordOfDay.minute(this))}" else "Desactivada"
+            )
+            .setPositiveButton(if (on) "Cambiar hora" else "Activar") { _, _ -> pickTime() }
+            .apply {
+                if (on) setNeutralButton("Desactivar") { _, _ -> WordOfDay.set(this@VocabActivity, false); rebuild() }
+                setNegativeButton("Cancelar", null)
             }
             .show()
     }

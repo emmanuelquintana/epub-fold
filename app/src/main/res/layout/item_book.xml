@@ -7,10 +7,10 @@
     android:paddingHorizontal="6dp"
     android:paddingBottom="22dp">
 
-    <androidx.cardview.widget.CardView
+    <com.emmanuel.epubfold.CoverCard
         android:id="@+id/coverCard"
         android:layout_width="match_parent"
-        android:layout_height="180dp"
+        android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:foreground="?attr/selectableItemBackground"
         app:cardCornerRadius="6dp"
@@ -41,7 +41,7 @@
                 android:textColor="#F3E3C3"
                 android:textSize="15sp" />
         </FrameLayout>
-    </androidx.cardview.widget.CardView>
+    </com.emmanuel.epubfold.CoverCard>
 
     <TextView
         android:id="@+id/title"

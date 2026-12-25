@@ -529,6 +529,11 @@ class ReaderPrefs(context: Context) {
         get() = sp.getBoolean("bionic", false)
         set(v) = sp.edit().putBoolean("bionic", v).apply()
 
+    /** Marcar con un punteado las palabras de tu vocabulario cuando reaparecen al leer. */
+    var markVocab: Boolean
+        get() = sp.getBoolean("markVocab", true)
+        set(v) = sp.edit().putBoolean("markVocab", v).apply()
+
     /** Respetar alineación, cursivas, negritas y tamaños de la hoja de estilos del libro. */
     var bookStyles: Boolean
         get() = sp.getBoolean("bookStyles", false)

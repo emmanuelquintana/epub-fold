@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.os.Build
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
@@ -15,6 +16,7 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.RenderNode
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.TextPaint
@@ -105,6 +107,15 @@ class BookView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     /** Subrayados guardados de un capítulo. */
     var highlightsFor: (Int) -> List<Highlight> = { emptyList() }
 
+    /** Palabras de tu vocabulario que aparecen en un capítulo (se marcan con un punteado). */
+    var vocabFor: (Int) -> List<IntRange> = { emptyList() }
+    private val vocabPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val vocabPath = Path()
+    private val vocabBounds = RectF()
+
     /** Frase que se está leyendo en voz alta. */
     var speakRange: Triple<Int, Int, Int>? = null
         set(value) {
@@ -158,6 +169,7 @@ class BookView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private val ribbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFF9500.toInt() }
     private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val slideShadowPaint = Paint()
+    private var slideShadowDark = false
     private val ribbonPath = Path()
     private val highlightPath = Path()
     private val texturePaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -193,6 +205,10 @@ class BookView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     }
 
     private var curl: Curl? = null
+        set(value) {
+            field = value
+            if (value == null) clearPageNodes()
+        }
     private val t = PointF()
     private val start = PointF()
     private var dragFactor = 1f
@@ -561,12 +577,19 @@ class BookView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             x = -(1f - done) * w
         }
         val sw = 22 * density
-        slideShadowPaint.shader = LinearGradient(
-            x + w, 0f, x + w + sw, 0f,
-            intArrayOf(if (theme.isDark) 0x88000000.toInt() else 0x40000000, Color.TRANSPARENT),
-            null, Shader.TileMode.CLAMP
-        )
-        c.drawRect(x + w, 0f, x + w + sw, h, slideShadowPaint)
+        // El degradado se crea una vez por tema y se desplaza, en vez de uno nuevo por fotograma
+        if (slideShadowDark != theme.isDark || slideShadowPaint.shader == null) {
+            slideShadowDark = theme.isDark
+            slideShadowPaint.shader = LinearGradient(
+                0f, 0f, sw, 0f,
+                intArrayOf(if (theme.isDark) 0x88000000.toInt() else 0x40000000, Color.TRANSPARENT),
+                null, Shader.TileMode.CLAMP
+            )
+        }
+        c.save()
+        c.translate(x + w, 0f)
+        c.drawRect(0f, 0f, sw, h, slideShadowPaint)
+        c.restore()
         c.save()
         c.translate(x, 0f)
         c.clipRect(0f, 0f, w, h)
@@ -574,7 +597,47 @@ class BookView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         c.restore()
     }
 
+    /**
+     * Páginas que intervienen en un giro: se graban una sola vez (RenderNode) y en cada fotograma
+     * solo se reproducen. Antes cada fotograma volvía a componer el texto justificado, los subrayados
+     * y la textura de hasta cuatro páginas, y en la pantalla grande del Fold a 120 Hz se notaban tirones.
+     */
+    private val pageNodes = HashMap<String, Any>()
+    private var recordingPage = false
+
     private fun drawPage(c: Canvas, index: Int, left: Float, side: Int, m: PageMetrics) {
+        if (curl != null && !recordingPage && Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated) {
+            drawRecordedPage(c, index, left, side, m)
+            return
+        }
+        renderPage(c, index, left, side, m)
+    }
+
+    @androidx.annotation.RequiresApi(29)
+    private fun drawRecordedPage(c: Canvas, index: Int, left: Float, side: Int, m: PageMetrics) {
+        val key = "$index:$side:${left.toInt()}"
+        val node = pageNodes.getOrPut(key) {
+            RenderNode("page").also { n ->
+                n.setPosition(0, 0, width, height)
+                val rc = n.beginRecording()
+                recordingPage = true
+                try {
+                    renderPage(rc, index, left, side, m)
+                } finally {
+                    recordingPage = false
+                    n.endRecording()
+                }
+            }
+        } as RenderNode
+        c.drawRenderNode(node)
+    }
+
+    private fun clearPageNodes() {
+        if (Build.VERSION.SDK_INT >= 29) pageNodes.values.forEach { (it as RenderNode).discardDisplayList() }
+        pageNodes.clear()
+    }
+
+    private fun renderPage(c: Canvas, index: Int, left: Float, side: Int, m: PageMetrics) {
         val h = height.toFloat()
         c.save()
         c.clipRect(left, 0f, left + m.pageW, h)
@@ -639,6 +702,26 @@ class BookView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                         highlightPath.rewind()
                         layout.justifiedSelectionPath(s0, s1, highlightPath, p.justify)
                         c.drawPath(highlightPath, highlightPaint)
+                    }
+                }
+                // Palabras de tu vocabulario: punteado fino bajo la palabra, en el color de acento
+                val marks = vocabFor(page.chapter)
+                if (marks.isNotEmpty()) {
+                    val pageStart = layout.getLineStart(page.startLine)
+                    val pageEnd = layout.getLineEnd(page.endLine - 1)
+                    vocabPaint.color = (accentColor and 0x00FFFFFF) or 0xB0000000.toInt()
+                    vocabPaint.strokeWidth = 1.6f * density
+                    if (vocabPaint.pathEffect == null) {
+                        vocabPaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(0.1f, 3.2f * density), 0f)
+                    }
+                    for (r in marks) {
+                        if (r.last < pageStart) continue
+                        if (r.first >= pageEnd) break
+                        vocabPath.rewind()
+                        layout.justifiedSelectionPath(r.first, r.last + 1, vocabPath, p.justify)
+                        vocabPath.computeBounds(vocabBounds, true)
+                        val y = vocabBounds.bottom - 1.2f * density
+                        c.drawLine(vocabBounds.left + density, y, vocabBounds.right - density, y, vocabPaint)
                     }
                 }
                 layout.draw(c)
@@ -773,6 +856,7 @@ class BookView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     // ------------------------------------------------------------------ geometría
 
     private fun createCurl(forward: Boolean, cornerY: Float): Curl? {
+        clearPageNodes()
         val w = width.toFloat()
         val m = metrics ?: return null
         val cur = currentPage
@@ -913,7 +997,9 @@ class BookView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                             k.completeToFlipped -> pr > 0.22f
                             else -> pr > 0.78f
                         }
-                        animateTo(k, toFlipped, bump = false)
+                        // La hoja sigue a la velocidad con la que la soltaste, sin frenazo ni salto
+                        val towards = if (toFlipped == (k.flippedX > k.cornerX)) vx else -vx
+                        animateTo(k, toFlipped, bump = false, releaseVelocity = max(0f, towards))
                     }
                 } else if (e.actionMasked == MotionEvent.ACTION_UP && !movedFar && e.eventTime - downTime < 500) {
                     val w = width
@@ -964,7 +1050,7 @@ class BookView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         invalidate()
     }
 
-    private fun animateTo(k: Curl, toFlipped: Boolean, bump: Boolean) {
+    private fun animateTo(k: Curl, toFlipped: Boolean, bump: Boolean, releaseVelocity: Float = 0f) {
         val fromX = t.x
         val fromY = t.y
         val toX = if (toFlipped) k.flippedX else k.cornerX
@@ -972,13 +1058,21 @@ class BookView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         val travel = abs(k.flippedX - k.cornerX).coerceAtLeast(1f)
         val dist = abs(toX - fromX) / travel
         val lift = (if (k.cornerY > 0) -1f else 1f) * height * 0.16f
+        val factor = if (bump) 1.2f else 1.6f
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = when {
-                bump -> 620L
-                animation == PageAnimation.SLIDE -> (140 + 260 * dist).toLong()
-                else -> (180 + 420 * dist).toLong()
+            val base = when {
+                bump -> 520L
+                animation == PageAnimation.SLIDE -> (140 + 240 * dist).toLong()
+                else -> (170 + 380 * dist).toLong()
             }
-            interpolator = DecelerateInterpolator(if (bump) 1.2f else 1.6f)
+            // DecelerateInterpolator(f) arranca con pendiente 2f: con esta duración la velocidad
+            // inicial coincide con la del dedo y la hoja continúa el gesto en lugar de reiniciarlo.
+            val pxPerMs = releaseVelocity / 1000f
+            val distPx = hypot(toX - fromX, toY - fromY)
+            duration = if (pxPerMs > 0.4f && distPx > 1f) {
+                (distPx * 2f * factor / pxPerMs).toLong().coerceIn(120L, base)
+            } else base
+            interpolator = DecelerateInterpolator(factor)
             addUpdateListener {
                 val f = it.animatedValue as Float
                 t.set(fromX + (toX - fromX) * f, fromY + (toY - fromY) * f)

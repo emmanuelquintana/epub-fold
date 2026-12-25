@@ -319,11 +319,12 @@ class ImageReaderActivity : AppCompatActivity() {
         setImageResource(res)
         contentDescription = desc
         imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
-        background = roundRect(0x33FFFFFF, dp(19f))
+        background = roundRect(0x33FFFFFF, dp(22f))
         scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-        setPadding(dpi(8), dpi(8), dpi(8), dpi(8))
-        layoutParams = LinearLayout.LayoutParams(dpi(38), dpi(38)).apply { marginStart = dpi(8) }
+        setPadding(dpi(11), dpi(11), dpi(11), dpi(11))
+        layoutParams = LinearLayout.LayoutParams(dpi(44), dpi(44)).apply { marginStart = dpi(6) }
         setOnClickListener { onClick() }
+        Motion.pressable(this, 0.92f)
     }
 
     private var flexPanel: LinearLayout? = null

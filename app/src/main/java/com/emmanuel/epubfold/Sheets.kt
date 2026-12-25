@@ -135,6 +135,7 @@ class SettingsSheet(
     private val onScrollMode: (() -> Unit)? = null,
     private val onHandsFree: (() -> Unit)? = null,
     private val onTranslatePage: (() -> Unit)? = null,
+    private val onVocabMarks: (() -> Unit)? = null,
 ) {
     private val ctx = activity
     private val accent = ctx.color(R.color.accent)
@@ -445,6 +446,12 @@ class SettingsSheet(
         custom.addView(switchRow("Justificar texto", prefs.justify) { prefs.justify = it; onRelayout() })
         custom.addView(hairline(ctx, ctx.dpi(16)))
         custom.addView(switchRow("Lectura biónica (inicio de palabra en negrita)", prefs.bionic) { prefs.bionic = it; onRelayout() })
+        onVocabMarks?.let { cb ->
+            custom.addView(hairline(ctx, ctx.dpi(16)))
+            custom.addView(switchRow("Marcar palabras de tu vocabulario (tócalas para ver su significado)", prefs.markVocab) {
+                prefs.markVocab = it; cb()
+            })
+        }
         custom.addView(hairline(ctx, ctx.dpi(16)))
         custom.addView(switchRow("Estilos del libro (alineación, cursivas, tamaños)", prefs.bookStyles) { prefs.bookStyles = it; onRelayout() })
         custom.addView(hairline(ctx, ctx.dpi(16)))

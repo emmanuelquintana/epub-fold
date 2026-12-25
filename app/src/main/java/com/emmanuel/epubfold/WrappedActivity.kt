@@ -54,13 +54,7 @@ class WrappedActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dpi(16), dpi(8), dpi(16), dpi(8))
         }
-        bar.addView(TextView(this).apply {
-            text = "✕"
-            setTextColor(0xFFFFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            setPadding(dpi(6), dpi(6), dpi(16), dpi(6))
-            setOnClickListener { finish() }
-        })
+        bar.addView(iconButton(R.drawable.ic_close, "Cerrar", 0xFFFFFFFF.toInt()) { finish() })
         dots = TextView(this).apply {
             setTextColor(0xCCFFFFFF.toInt())
             gravity = Gravity.CENTER
