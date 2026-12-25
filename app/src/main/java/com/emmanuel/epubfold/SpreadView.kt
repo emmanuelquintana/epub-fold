@@ -68,6 +68,30 @@ class SpreadView(context: Context) : View(context) {
     /** Mantener pulsada una página: arrastrarla a otra app. Recibe el índice de la imagen tocada (0 o 1). */
     var onLongPressPage: ((index: Int) -> Unit)? = null
 
+    /**
+     * Mantener pulsado en un punto concreto (texto del PDF): página del grupo y posición
+     * normalizada (0–1) dentro de ella. Si devuelve false se usa [onLongPressPage].
+     */
+    var onLongPressAt: ((index: Int, u: Float, v: Float) -> Boolean)? = null
+
+    /** Toque en un punto (enlaces del PDF, quitar la selección). true si se ha usado. */
+    var onTapAt: ((index: Int, u: Float, v: Float) -> Boolean)? = null
+
+    /** Marcas sobre las páginas del grupo visible (selección, resultados de búsqueda), normalizadas 0–1. */
+    var marks: List<List<RectF>> = emptyList()
+        set(value) {
+            field = value
+            invalidate()
+        }
+    var markColor: Int = 0x664A90E2
+        set(value) {
+            field = value
+            markPaint.color = value
+            invalidate()
+        }
+    private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x664A90E2 }
+    private val markRect = RectF()
+
     /** Contraste, brillo y blanco y negro aplicados al dibujar las páginas. */
     var imageFilter: android.graphics.ColorFilter? = null
         set(value) {
@@ -107,10 +131,17 @@ class SpreadView(context: Context) : View(context) {
         if (index != slotIndex || aspects != this.aspects) {
             resetZoom()
             hiRes = null
+            if (index != slotIndex) marks = emptyList()
         }
         slotIndex = index
         this.aspects = aspects
         this.bitmaps = bitmaps
+        invalidate()
+    }
+
+    /** Olvida las versiones nítidas (p. ej. al activar el recorte de márgenes). */
+    fun dropHiRes() {
+        hiRes = null
         invalidate()
     }
 
@@ -123,6 +154,18 @@ class SpreadView(context: Context) : View(context) {
 
     private fun contentOf(slot: Int): Content? =
         if (slot == slotIndex) Content(aspects, hiRes ?: bitmaps) else slotContent(slot)
+
+    /** Página del grupo visible bajo un punto de la vista y posición normalizada dentro de ella. */
+    fun hit(x: Float, y: Float): Triple<Int, Float, Float>? {
+        if (flip != null) return null
+        val px = (x - tx) / scale
+        val py = (y - ty) / scale
+        val rects = rectsFor(aspects)
+        val i = rects.indexOfFirst { it.contains(px, py) }
+        if (i < 0) return null
+        val r = rects[i]
+        return Triple(i, (px - r.left) / r.width(), (py - r.top) / r.height())
+    }
 
     /** Rectángulos de cada página ajustados a la vista (sin zoom). */
     private fun rectsFor(asp: List<Float>): List<RectF> {
@@ -150,6 +193,13 @@ class SpreadView(context: Context) : View(context) {
             val bmp = content.bitmaps.getOrNull(i)
             if (bmp == null || bmp.isRecycled) c.drawRect(r, placeholder)
             else c.drawBitmap(bmp, null, r, paint)
+            if (slot == slotIndex) marks.getOrNull(i)?.forEach { m ->
+                markRect.set(
+                    r.left + m.left * r.width(), r.top + m.top * r.height(),
+                    r.left + m.right * r.width(), r.top + m.bottom * r.height(),
+                )
+                c.drawRoundRect(markRect, 2 * density, 2 * density, markPaint)
+            }
         }
         // Sombra suave del lomo entre dos páginas, como en un libro abierto
         if (rects.size == 2) {
@@ -642,6 +692,7 @@ class SpreadView(context: Context) : View(context) {
 
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             if (multiTouch) return true
+            hit(e.x, e.y)?.let { (i, u, v) -> if (onTapAt?.invoke(i, u, v) == true) return true }
             val third = width / 3f
             val zoomed = scale > 1.01f
             if (panelMode) {
@@ -668,6 +719,8 @@ class SpreadView(context: Context) : View(context) {
             val rects = rectsFor(aspects)
             val i = rects.indexOfFirst { px >= it.left && px <= it.right }.coerceAtLeast(0)
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            val at = hit(e.x, e.y)
+            if (at != null && onLongPressAt?.invoke(at.first, at.second, at.third) == true) return
             onLongPressPage?.invoke(i)
         }
 

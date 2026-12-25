@@ -321,8 +321,9 @@ class VocabActivity : GroupedActivity() {
         val canOpen = v.bookId.isNotBlank() && v.chapter >= 0 && Library(this).get(v.bookId) != null
         if (canOpen) actions.rows(row("Abrir en el libro") {
             dialog.dismiss()
+            val epub = Library(this).get(v.bookId)?.format?.let { it == BookFormat.EPUB } ?: true
             startActivity(
-                Intent(this, ReaderActivity::class.java)
+                Intent(this, if (epub) ReaderActivity::class.java else ImageReaderActivity::class.java)
                     .putExtra(ReaderActivity.EXTRA_ID, v.bookId)
                     .putExtra(ReaderActivity.EXTRA_CHAPTER, v.chapter)
                     .putExtra(ReaderActivity.EXTRA_START, v.start.coerceAtLeast(0))

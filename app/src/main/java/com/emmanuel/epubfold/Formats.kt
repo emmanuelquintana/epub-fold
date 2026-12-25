@@ -145,9 +145,16 @@ class PdfBook(file: File) : ImageBook {
     override fun render(index: Int, maxW: Int, maxH: Int): Bitmap? {
         if (index !in 0 until pageCount) return null
         return pdf.openPage(index).use { page ->
-            val scale = minOf(maxW.toFloat() / page.width, maxH.toFloat() / page.height)
-            val w = (page.width * scale).toInt().coerceIn(1, 4096)
-            val h = (page.height * scale).toInt().coerceIn(1, 4096)
+            val pw = page.width.coerceAtLeast(1).toFloat()
+            val ph = page.height.coerceAtLeast(1).toFloat()
+            // Sin deformar la página y con un tope de memoria (unos 36 MB por página): con zoom
+            // en el Fold abierto, dos páginas a 4096 px podían agotar la memoria y cerrar la app
+            val scale = minOf(
+                maxW / pw, maxH / ph, 4096 / pw, 4096 / ph,
+                kotlin.math.sqrt(MAX_PIXELS / (pw * ph)),
+            )
+            val w = (pw * scale).toInt().coerceAtLeast(1)
+            val h = (ph * scale).toInt().coerceAtLeast(1)
             aspects[index] = page.width.toFloat() / page.height.coerceAtLeast(1)
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             bmp.eraseColor(Color.WHITE)
@@ -160,6 +167,110 @@ class PdfBook(file: File) : ImageBook {
         pdf.close()
         fd.close()
     }
+
+    // ------------------------------------------------------------ texto (Android 15+)
+
+    /** ¿Este Android sabe leer el texto de los PDF? */
+    val textSupported: Boolean get() = android.os.Build.VERSION.SDK_INT >= 35
+
+    /** Texto de una página (vacío en PDF escaneados, que son solo imagen). */
+    @Synchronized
+    fun pageText(index: Int): String {
+        if (android.os.Build.VERSION.SDK_INT < 35) return ""
+        if (index !in 0 until pageCount) return ""
+        return runCatching { pdf.openPage(index).use { PdfText.text(it) } }.getOrDefault("")
+    }
+
+    /** Palabra en el punto (u, v normalizados) o null si ahí no hay texto. */
+    @Synchronized
+    fun wordAt(index: Int, u: Float, v: Float): PdfSelection? {
+        if (android.os.Build.VERSION.SDK_INT < 35) return null
+        if (index !in 0 until pageCount) return null
+        return runCatching { pdf.openPage(index).use { PdfText.wordAt(it, u, v) } }.getOrNull()
+    }
+
+    /** Texto entre dos posiciones del texto de la página, con sus rectángulos. */
+    @Synchronized
+    fun range(index: Int, start: Int, stop: Int): PdfSelection? {
+        if (android.os.Build.VERSION.SDK_INT < 35) return null
+        if (index !in 0 until pageCount) return null
+        return runCatching { pdf.openPage(index).use { PdfText.range(it, start, stop) } }.getOrNull()
+    }
+
+    /** Coincidencias de [query] en una página: un grupo de rectángulos por coincidencia. */
+    @Synchronized
+    fun search(index: Int, query: String): List<List<android.graphics.RectF>> {
+        if (android.os.Build.VERSION.SDK_INT < 35) return emptyList()
+        if (index !in 0 until pageCount || query.isBlank()) return emptyList()
+        return runCatching { pdf.openPage(index).use { PdfText.search(it, query) } }.getOrDefault(emptyList())
+    }
+
+    /** Enlaces de una página (a otra página del PDF o a una web), con sus zonas normalizadas. */
+    @Synchronized
+    fun links(index: Int): List<PdfLink> {
+        if (android.os.Build.VERSION.SDK_INT < 35) return emptyList()
+        if (index !in 0 until pageCount) return emptyList()
+        return runCatching { pdf.openPage(index).use { PdfText.links(it) } }.getOrDefault(emptyList())
+    }
+
+    companion object {
+        private const val MAX_PIXELS = 9_000_000f
+    }
+}
+
+/** Texto elegido en una página de PDF: posiciones en el texto de la página y rectángulos (0–1). */
+data class PdfSelection(
+    val page: Int,
+    val start: Int,
+    val stop: Int,
+    val text: String,
+    val rects: List<android.graphics.RectF>,
+)
+
+/** Enlace de un PDF: a otra página ([page] ≥ 0) o a una web ([url]), y dónde está (0–1). */
+data class PdfLink(val rects: List<android.graphics.RectF>, val page: Int = -1, val url: String? = null)
+
+/** Acceso al texto de PdfRenderer (Android 15+). Coordenadas normalizadas 0–1 hacia fuera. */
+@androidx.annotation.RequiresApi(35)
+private object PdfText {
+    private fun norm(page: PdfRenderer.Page, r: android.graphics.RectF): android.graphics.RectF {
+        val w = page.width.coerceAtLeast(1).toFloat()
+        val h = page.height.coerceAtLeast(1).toFloat()
+        return android.graphics.RectF(r.left / w, r.top / h, r.right / w, r.bottom / h)
+    }
+
+    fun text(page: PdfRenderer.Page): String =
+        page.textContents.joinToString("") { it.text }
+
+    private fun toSelection(page: PdfRenderer.Page, s: android.graphics.pdf.models.selection.PageSelection?): PdfSelection? {
+        s ?: return null
+        val contents = s.selectedTextContents
+        val text = contents.joinToString("") { it.text }.trim()
+        if (text.isEmpty()) return null
+        val rects = contents.flatMap { c -> c.bounds.map { norm(page, it) } }
+        return PdfSelection(page.index, s.start.index, s.stop.index, text, rects)
+    }
+
+    fun wordAt(page: PdfRenderer.Page, u: Float, v: Float): PdfSelection? {
+        val p = android.graphics.Point((u * page.width).toInt(), (v * page.height).toInt())
+        val b = android.graphics.pdf.models.selection.SelectionBoundary(p)
+        return toSelection(page, page.selectContent(b, b))
+    }
+
+    fun range(page: PdfRenderer.Page, start: Int, stop: Int): PdfSelection? {
+        if (stop <= start) return null
+        return toSelection(page, page.selectContent(
+            android.graphics.pdf.models.selection.SelectionBoundary(start),
+            android.graphics.pdf.models.selection.SelectionBoundary(stop),
+        ))
+    }
+
+    fun search(page: PdfRenderer.Page, query: String): List<List<android.graphics.RectF>> =
+        page.searchText(query).map { m -> m.bounds.map { norm(page, it) } }
+
+    fun links(page: PdfRenderer.Page): List<PdfLink> =
+        page.gotoLinks.map { l -> PdfLink(l.bounds.map { norm(page, it) }, page = l.destination.pageNumber) } +
+            page.linkContents.map { l -> PdfLink(l.bounds.map { norm(page, it) }, url = l.uri.toString()) }
 }
 
 class ComicBook(file: File) : ImageBook {
@@ -195,6 +306,8 @@ class ComicBook(file: File) : ImageBook {
         aspects[index] = o.outWidth.toFloat() / o.outHeight.coerceAtLeast(1)
         var sample = 1
         while (o.outWidth / (sample * 2) >= maxW && o.outHeight / (sample * 2) >= maxH) sample *= 2
+        // Tope de memoria: páginas escaneadas enormes (6000 px) llegaban a ~100 MB cada una
+        while ((o.outWidth / sample).toLong() * (o.outHeight / sample) > 12_000_000L) sample *= 2
         return zip.getInputStream(e).use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
         }
