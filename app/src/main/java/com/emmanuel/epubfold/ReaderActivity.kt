@@ -469,7 +469,7 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
         val p = bookView.paginator ?: return
         val page = currentPage()
         val ch = p.pages.getOrNull(page)?.chapter ?: 0
-        val cover = entry.coverPath?.let { BookThemes.loadCover(it) }
+        val cover = Covers.thumb(entry.coverPath, 400)
         r.update(cover, entry.title, book?.chapterTitle(ch) ?: "", page, p.pageCount, readAloud.playing, accent())
     }
 
@@ -671,11 +671,17 @@ class ReaderActivity : AppCompatActivity(), BookView.Listener {
             val context = sel?.let { s ->
                 bookView.paginator?.textOf(s.chapter)?.let { Vocabulary.sentenceAround(it, s.start, s.end) }
             } ?: ""
-            Vocabulary(this).add(word, context, entry.title)
+            Vocabulary(this).add(
+                word, context, entry.title, lang = book?.language?.take(2) ?: "",
+                bookId = entry.id, chapter = sel?.chapter ?: -1, start = sel?.start ?: -1, end = sel?.end ?: -1,
+            )
         }
-        LookupSheet(this, lifecycleScope, prefs, book?.language ?: "") { meaning ->
+        val sheet = LookupSheet(this, lifecycleScope, prefs, book?.language ?: "") { meaning ->
             if (isWord && meaning.isNotBlank()) Vocabulary(this).setMeaning(word, meaning)
-        }.show(text, translate)
+        }
+        sheet.show(text, translate)
+        // Lo que no se vea en la hoja (la traducción si definiste, o al revés) se busca solo
+        if (isWord) handler.postDelayed({ WordLookup.fillPending(applicationContext, limit = 5) }, 6000)
     }
 
     // ---------------------------------------------------------------- páginas o desplazamiento continuo

@@ -87,3 +87,51 @@ class ImageAnalysisTest {
         assertEquals(1, ImageAnalysis.panels(lum, 100, 100).size)
     }
 }
+
+class WordLookupTest {
+    @Test fun definicionBreveSinEtimologiaNiEjemplos() {
+        val extract = """
+            == Español ==
+            === Etimología ===
+            Del latín lector, lectoris.
+            === Pronunciación y escritura ===
+            Silabación: lec-tor
+            === Sustantivo masculino ===
+            1
+            Persona que lee o tiene el hábito de leer.
+            Ejemplo: «Era un lector voraz».
+            2
+            Aparato que reproduce información grabada en un soporte.
+            3
+            Profesor que enseña su lengua materna en una universidad extranjera.
+            == Traducciones ==
+            Inglés: reader
+        """.trimIndent()
+        assertEquals(
+            "Persona que lee o tiene el hábito de leer. · Aparato que reproduce información grabada en un soporte.",
+            WordLookup.shortDefinition(extract),
+        )
+    }
+
+    @Test fun definicionEnIngles() {
+        val extract = """
+            == English ==
+            === Etymology ===
+            From Middle English sombre.
+            === Adjective ===
+            somber (comparative somberer, superlative somberest)
+            Dark, gloomy, or dull in colour or tone.
+        """.trimIndent()
+        assertEquals("Dark, gloomy, or dull in colour or tone.", WordLookup.shortDefinition(extract, senses = 1))
+    }
+
+    @Test fun sinAcepcionesDaNull() {
+        assertNull(WordLookup.shortDefinition("== Español ==\n=== Etimología ===\nDel latín."))
+    }
+
+    @Test fun traduccionAntiguaSeMigra() {
+        val w = VocabWord("lector", "", "", "", 1L, translation = "reader")
+        assertEquals("reader", w.summary)
+        assertTrue(w.needsLookup())
+    }
+}

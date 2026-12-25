@@ -2,11 +2,9 @@ package com.emmanuel.epubfold
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -32,7 +30,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 
@@ -75,7 +72,7 @@ class LibraryActivity : AppCompatActivity() {
                 }.getOrDefault(false)
             }
             if (ok) {
-                coverCache.evictAll()
+                Covers.forget()
                 refresh()
                 Widgets.updateAll(this@LibraryActivity)
                 CloudSync.schedulePush(this@LibraryActivity, id)
@@ -199,7 +196,8 @@ class LibraryActivity : AppCompatActivity() {
             sheet.dialog.window?.setWindowAnimations(0)
             sheet.dialog.dismiss()
             Widgets.updateAll(this)
-            if (recreateNow) recreate()
+            // Si AppCompat ya está recreando la pantalla (cambio claro/oscuro), no pedirlo otra vez
+            if (recreateNow && !isFinishing && !isDestroyed) recreate()
         }
         sheet.show(animate)
     }
@@ -328,7 +326,7 @@ class LibraryActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val n = withContext(Dispatchers.IO) { runCatching { Metadata.fillMissingCovers(this@LibraryActivity) }.getOrDefault(0) }
             if (n > 0) {
-                coverCache.evictAll()
+                Covers.forget()
                 refresh()
             }
         }
@@ -869,7 +867,7 @@ class LibraryActivity : AppCompatActivity() {
                 )
             },
             onChanged = {
-                coverCache.evictAll()
+                Covers.forget()
                 refresh()
                 Widgets.updateAll(this)
             },
@@ -971,21 +969,12 @@ class LibraryActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ portadas
 
-    private val coverCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
-    }
-
     private fun bindCover(path: String?, title: String, image: ImageView, fallback: TextView) {
-        val bmp = path?.let { p ->
-            coverCache.get(p) ?: (if (File(p).exists()) BitmapFactory.decodeFile(p) else null)?.also { coverCache.put(p, it) }
-        }
-        if (bmp != null) {
-            image.setImageBitmap(bmp)
-            fallback.visibility = View.GONE
-        } else {
-            image.setImageDrawable(null)
-            fallback.text = title
-            fallback.visibility = View.VISIBLE
+        // Miniatura a la medida de la tarjeta, decodificada aparte y compartida (ver Covers)
+        fallback.text = title
+        fallback.visibility = View.GONE
+        Covers.load(image, path, dpi(150)) { found ->
+            fallback.visibility = if (found) View.GONE else View.VISIBLE
         }
     }
 

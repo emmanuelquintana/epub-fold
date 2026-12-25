@@ -3,7 +3,6 @@ package com.emmanuel.epubfold
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
@@ -123,15 +122,6 @@ object BookThemes {
             BookTheme(UUID.randomUUID().toString(), "$short · Vivo", vividPaper, vividText, accent, title),
         )
     }
-
-    fun loadCover(path: String?): Bitmap? {
-        if (path == null || !File(path).exists()) return null
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, o)
-        var sample = 1
-        while (o.outWidth / (sample * 2) >= 200) sample *= 2
-        return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
-    }
 }
 
 /**
@@ -226,7 +216,7 @@ class BookThemeSheet(
         }
         card.addView(ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setImageBitmap(BookThemes.loadCover(b.coverPath))
+            Covers.load(this, b.coverPath, w)
             contentDescription = b.title
         }, ViewGroup.LayoutParams(w, w * 3 / 2))
         box.addView(card)
@@ -234,7 +224,7 @@ class BookThemeSheet(
     }
 
     private fun generateFor(b: BookEntry) {
-        val cover = BookThemes.loadCover(b.coverPath) ?: return
+        val cover = Covers.thumb(b.coverPath, 240) ?: return
         val themes = BookThemes.generate(cover, b.title)
         hint.visibility = View.VISIBLE
         hint.text = "Temas de «${cleanBookTitle(b.title)}»"

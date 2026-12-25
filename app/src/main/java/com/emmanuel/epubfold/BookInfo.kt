@@ -179,7 +179,7 @@ object BookDetailsSheet {
             addView(ImageView(ctx).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 setBackgroundResource(R.drawable.cover_placeholder)
-                BookThemes.loadCover(b.coverPath)?.let { setImageBitmap(it) }
+                Covers.load(this, b.coverPath, ctx.dpi(92))
             })
         }, LinearLayout.LayoutParams(ctx.dpi(92), ctx.dpi(138)))
         val titles = LinearLayout(ctx).apply {

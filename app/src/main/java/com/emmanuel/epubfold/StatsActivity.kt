@@ -1,7 +1,6 @@
 package com.emmanuel.epubfold
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -29,7 +28,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -324,7 +322,7 @@ class StatsActivity : AppCompatActivity() {
                 cv.addView(ImageView(this).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     setBackgroundResource(R.drawable.cover_placeholder)
-                    b.coverPath?.let { p -> if (File(p).exists()) setImageBitmap(BitmapFactory.decodeFile(p)) }
+                    Covers.load(this, b.coverPath, dpi(66))
                     contentDescription = b.title
                 })
                 covers.addView(cv, LinearLayout.LayoutParams(dpi(66), dpi(100)))

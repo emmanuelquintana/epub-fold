@@ -113,6 +113,18 @@ class AppearanceSheet(
     private val ctx = activity
     val dialog = BottomSheetDialog(activity)
 
+    /**
+     * Cada cambio recrea la pantalla; un segundo toque antes de que termine pedía recrear
+     * una actividad que ya se estaba destruyendo y la app se cerraba. Solo vale el primero.
+     */
+    private var changing = false
+
+    private fun change(block: () -> Unit) {
+        if (changing || activity.isFinishing || activity.isDestroyed) return
+        changing = true
+        block()
+    }
+
     fun show(animate: Boolean) {
         val col = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -135,14 +147,14 @@ class AppearanceSheet(
             setPadding(0, ctx.dpi(10), 0, 0)
         }
         seg.setOptions(AppMode.entries.map { it.label }, prefs.appMode.ordinal)
-        seg.onSelected = { i ->
+        seg.onSelected = { i -> change {
             val wasDark = isNight()
             prefs.appMode = AppMode.entries[i]
             hint.text = prefs.appMode.hint
             AppCompatDelegate.setDefaultNightMode(prefs.appNightMode())
             // Si cambia claro/oscuro, AppCompat ya recrea la pantalla
             onChanged(prefs.wantsDark() == wasDark)
-        }
+        } }
         modeGroup.addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(ctx.dpi(16), ctx.dpi(14), ctx.dpi(16), ctx.dpi(14))
@@ -204,14 +216,22 @@ class AppearanceSheet(
             setPadding(ctx.dpi(12), ctx.dpi(4), ctx.dpi(12), ctx.dpi(8))
         }
         fun showFor(b: BookEntry) {
-            val bmp = BookThemes.loadCover(b.coverPath) ?: return
-            previews.removeAllViews()
-            LibraryTheme.generate(bmp, b.title).forEach { t ->
-                previews.addView(themePreview(t, b),
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        setMargins(ctx.dpi(4), 0, ctx.dpi(4), 0)
-                    })
-            }
+            // La paleta se calcula aparte: así la hoja aparece al momento aunque haya muchos libros
+            Thread {
+                val themes = runCatching {
+                    Covers.thumb(b.coverPath, 240)?.let { LibraryTheme.generate(it, b.title) }
+                }.getOrNull() ?: return@Thread
+                previews.post {
+                    if (activity.isFinishing || activity.isDestroyed) return@post
+                    previews.removeAllViews()
+                    themes.forEach { t ->
+                        previews.addView(themePreview(t, b),
+                            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                setMargins(ctx.dpi(4), 0, ctx.dpi(4), 0)
+                            })
+                    }
+                }
+            }.start()
         }
         books.forEach { b ->
             val w = ctx.dpi(58)
@@ -222,7 +242,7 @@ class AppearanceSheet(
                 contentDescription = b.title
                 addView(android.widget.ImageView(ctx).apply {
                     scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-                    setImageBitmap(BookThemes.loadCover(b.coverPath))
+                    Covers.load(this, b.coverPath, w)
                 }, ViewGroup.LayoutParams(w, w * 3 / 2))
                 setOnClickListener {
                     performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -252,8 +272,10 @@ class AppearanceSheet(
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17f)
                 setPadding(ctx.dpi(16), ctx.dpi(14), ctx.dpi(16), ctx.dpi(14))
                 setOnClickListener {
-                    LibraryTheme.set(ctx, null)
-                    onChanged(true)
+                    change {
+                        LibraryTheme.set(ctx, null)
+                        onChanged(true)
+                    }
                 }
             })
         }
@@ -281,7 +303,7 @@ class AppearanceSheet(
         }
         card.addView(android.widget.ImageView(ctx).apply {
             scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-            setImageBitmap(BookThemes.loadCover(b.coverPath))
+            Covers.load(this, b.coverPath, ctx.dpi(26))
         }, LinearLayout.LayoutParams(ctx.dpi(26), ctx.dpi(39)))
         card.addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -314,12 +336,14 @@ class AppearanceSheet(
         })
         box.setOnClickListener {
             it.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-            val wasDark = isNight()
-            LibraryTheme.set(ctx, t)
-            // El tema se creó para claro u oscuro: la app se pone en ese modo
-            prefs.appMode = if (t.dark) AppMode.DARK else AppMode.LIGHT
-            AppCompatDelegate.setDefaultNightMode(prefs.appNightMode())
-            onChanged(t.dark == wasDark)
+            change {
+                val wasDark = isNight()
+                LibraryTheme.set(ctx, t)
+                // El tema se creó para claro u oscuro: la app se pone en ese modo
+                prefs.appMode = if (t.dark) AppMode.DARK else AppMode.LIGHT
+                AppCompatDelegate.setDefaultNightMode(prefs.appNightMode())
+                onChanged(t.dark == wasDark)
+            }
         }
         return box
     }
@@ -351,8 +375,10 @@ class AppearanceSheet(
             setOnClickListener {
                 if (selected) return@setOnClickListener
                 performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                AppAccent.set(ctx, a)
-                onChanged(true)
+                change {
+                    AppAccent.set(ctx, a)
+                    onChanged(true)
+                }
             }
         }
     }

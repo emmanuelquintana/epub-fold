@@ -27,9 +27,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 /**
@@ -142,40 +139,17 @@ class LookupSheet(
         content.addView(status)
         val lang = bookLanguage.take(2).lowercase().ifEmpty { "es" }
         return scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                fetchWiktionary(lang, word) ?: fetchWiktionary(lang, word.lowercase())
-                    ?: if (lang != "es") fetchWiktionary("es", word.lowercase()) else null
-            }
+            val result = withContext(Dispatchers.IO) { WordLookup.fetchEntry(lang, word) }
             content.removeAllViews()
             if (result == null) {
                 content.addView(note("No se encontró una definición (o no hay conexión). Prueba «Otras apps» o la traducción."))
             } else {
                 content.addView(body(format(result)))
-                onMeaning?.invoke(
-                    result.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("=") }
-                        .take(2).joinToString(" ").take(240)
-                )
+                WordLookup.shortDefinition(result)?.let { onMeaning?.invoke(it) }
                 content.addView(note("Fuente: Wikcionario (CC BY-SA)").apply { setPadding(0, ctx.dpi(12), 0, 0) })
             }
         }
     }
-
-    private fun fetchWiktionary(lang: String, word: String): String? = runCatching {
-        val url = URL(
-            "https://$lang.wiktionary.org/w/api.php?action=query&format=json&prop=extracts" +
-                "&explaintext=1&redirects=1&titles=" + URLEncoder.encode(word, "UTF-8")
-        )
-        val conn = url.openConnection() as HttpURLConnection
-        conn.connectTimeout = 8000
-        conn.readTimeout = 8000
-        conn.setRequestProperty("User-Agent", "EpubFold/1.0 (Android e-reader)")
-        val json = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
-        val pages = JSONObject(json).getJSONObject("query").getJSONObject("pages")
-        val key = pages.keys().next()
-        if (key == "-1") return@runCatching null
-        pages.getJSONObject(key).optString("extract").trim().ifEmpty { null }
-    }.getOrNull()
 
     /** Da formato a las cabeceras "== Sección ==" y recorta el texto. */
     private fun format(extract: String): CharSequence {
