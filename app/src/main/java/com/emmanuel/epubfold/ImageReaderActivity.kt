@@ -791,9 +791,9 @@ class ImageReaderActivity : AppCompatActivity() {
                 var found = false
                 for (p in pages) {
                     if (textOf(pdf, p).isNotBlank()) found = true
-                    if (p !in pageLinks) pageLinks[p] = pdf.links(p)
+                    if (!pageLinks.containsKey(p)) pageLinks[p] = pdf.links(p)
                     val q = searchQuery
-                    if (q != null && p !in searchMarks) searchMarks[p] = pdf.search(p, q)
+                    if (q != null && !searchMarks.containsKey(p)) searchMarks[p] = pdf.search(p, q)
                 }
                 found
             }
